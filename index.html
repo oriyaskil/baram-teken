@@ -412,4 +412,362 @@
     @media print {
       * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       .admin-bar, .header-actions, .filter-bar, .cat-chevron { display: none !important; }
-      body { background: #ffffff
+      body { background: #ffffff; }
+      .cat-header { background: #e2e8f0 !important; color: #0f172a !important; border-bottom: 2px solid #475569; }
+      .cat-title, .cat-count, .cat-nums, .cat-nums strong { color: #0f172a !important; }
+      .table-wrap { display: block !important; overflow: visible !important; }
+      .mobile-cards { display: none !important; }
+      .cat-card.collapsed .cat-body { display: block !important; }
+      .cat-card, .header-card, .kpi-card, .summary-card { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div id="adminBar" class="admin-bar hidden">
+      <h2>ממשק מנהל פרויקט — טעינת גיליון תקן דירה</h2>
+      <div class="admin-row">
+        <input id="sheetUrlInput" type="url" placeholder="הדבק כאן קישור של Google Sheets (מכל חשבון ששותף איתך)...">
+        <select id="tabSelect" class="hidden" onchange="onTabChange()"></select>
+        <button class="btn btn-primary" onclick="loadFromAdmin()">טען שיקוף אונליין</button>
+      </div>
+      <div id="shareStrip" class="share-strip hidden">
+        <div id="shareLinkPreview" class="share-link-box"></div>
+        <button class="btn btn-outline" onclick="copyResidentLink()">העתק קישור לדייר</button>
+        <button class="btn btn-green" onclick="sendWhatsApp()">שלח בוואטסאפ</button>
+      </div>
+    </div>
+
+    <div id="statusBox" class="state-box">טוען נתונים...</div>
+
+    <div id="dashboard" class="hidden">
+      <div class="header-card">
+        <div>
+          <h1 id="resName" class="header-title"></h1>
+          <div id="resMeta" class="header-meta"></div>
+        </div>
+        <div class="header-actions">
+          <button class="btn btn-outline" onclick="refreshData()">רענן נתונים</button>
+          <button class="btn btn-outline" onclick="window.print()">הדפס / PDF</button>
+        </div>
+      </div>
+
+      <div id="kpiGrid" class="kpi-grid"></div>
+      <div id="nonFinalNotice" class="notice hidden">
+        שים לב: חלק מהסעיפים מסומנים בגיליון כ-<strong>״לא סופי״</strong> — סכומי היתרה עשויים להתעדכן לאחר סיום המדידות והחשבונות.
+      </div>
+
+      <div id="summaryCard" class="summary-card"></div>
+
+      <div class="filter-bar">
+        <input id="searchInput" type="search" placeholder="חיפוש סעיף (למשל: מטבח, שקע, אינסטלציה)..." oninput="renderCategories()">
+        <div class="chips-wrap">
+          <button id="btnHideZero" class="chip active" onclick="toggleFilter('hideZero')">הסתר ריקים (0 ₪)</button>
+          <button id="btnOverrun" class="chip" onclick="toggleFilter('onlyOverrun')">חריגות בלבד</button>
+          <button id="btnNonFinal" class="chip" onclick="toggleFilter('onlyNonFinal')">״לא סופי״ בלבד</button>
+        </div>
+      </div>
+
+      <div id="categoriesContainer"></div>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = 'https://script.google.com/macros/s/AKfycbykjg775fGQ0Hgw99UGkMhGRsVYtuvtAcPYwiiwcd1518LSYA6hlsL_aRVAVYz3KEo3/exec';
+
+    const params = new URLSearchParams(window.location.search);
+    const RESIDENT_TOKEN = (params.get('r') || '').trim();
+    let currentData = null;
+    let currentShareUrl = '';
+    const filters = { hideZero: true, onlyOverrun: false, onlyNonFinal: false };
+
+    window.addEventListener('DOMContentLoaded', () => {
+      if (!API_URL || API_URL.indexOf('https://script.google.com') !== 0) {
+        setStatus('חסרה כתובת ה-API בקובץ index.html. עדכן את המשתנה API_URL לכתובת ה-/exec משלב 1.', true);
+        return;
+      }
+      if (RESIDENT_TOKEN) {
+        loadResidentView();
+      } else {
+        document.getElementById('adminBar').classList.remove('hidden');
+        setStatus('הדבק קישור לגיליון Google Sheets בסרגל העליון ולחץ על ״טען שיקוף אונליין״.', false);
+      }
+    });
+
+    async function callApi(queryObj) {
+      const qs = new URLSearchParams(queryObj);
+      qs.set('_ts', String(Date.now()));
+      const res = await fetch(API_URL + '?' + qs.toString(), {
+        method: 'GET',
+        credentials: 'omit',
+        redirect: 'follow'
+      });
+      if (!res.ok) throw new Error('שגיאת תקשורת מול השרת (' + res.status + ')');
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'שגיאה לא ידועה בקריאת הגיליון');
+      return json.data;
+    }
+
+    async function loadResidentView() {
+      setStatus('טוען נתונים עדכניים מהגיליון...', false);
+      try {
+        const data = await callApi({ r: RESIDENT_TOKEN });
+        onDataLoaded(data);
+      } catch (err) {
+        setStatus('שגיאה: ' + (err.message || err), true);
+      }
+    }
+
+    async function loadFromAdmin(overrideGid) {
+      const url = document.getElementById('sheetUrlInput').value.trim();
+      if (!url) return setStatus('יש להדביק קישור של Google Sheets.', true);
+      setStatus('קורא נתונים אונליין מהגיליון...', false);
+      document.getElementById('dashboard').classList.add('hidden');
+      try {
+        const query = { url: url };
+        if (overrideGid) query.gid = overrideGid;
+        const data = await callApi(query);
+        onDataLoaded(data);
+      } catch (err) {
+        setStatus('שגיאה: ' + (err.message || err), true);
+      }
+    }
+
+    function onTabChange() {
+      loadFromAdmin(document.getElementById('tabSelect').value);
+    }
+
+    function refreshData() {
+      if (RESIDENT_TOKEN) {
+        loadResidentView();
+      } else {
+        const sel = document.getElementById('tabSelect');
+        loadFromAdmin(sel.classList.contains('hidden') ? '' : sel.value);
+      }
+    }
+
+    function onDataLoaded(data) {
+      currentData = data;
+      document.getElementById('statusBox').classList.add('hidden');
+      document.getElementById('dashboard').classList.remove('hidden');
+
+      if (!RESIDENT_TOKEN && data.residentToken) {
+        const base = window.location.origin + window.location.pathname;
+        currentShareUrl = base + '?r=' + encodeURIComponent(data.residentToken);
+        document.getElementById('shareLinkPreview').textContent = currentShareUrl;
+        document.getElementById('shareStrip').classList.remove('hidden');
+
+        if (data.tabs && data.tabs.length > 1) {
+          const sel = document.getElementById('tabSelect');
+          sel.innerHTML = data.tabs.map(t =>
+            '<option value="' + esc(t.gid) + '"' + (t.gid === data.currentGid ? ' selected' : '') + '>' + esc(t.name) + '</option>'
+          ).join('');
+          sel.classList.remove('hidden');
+        }
+      }
+
+      document.getElementById('resName').textContent = 'תקן דירה — ' + data.residentName;
+      const metaParts = ['צפייה בלבד אונליין'];
+      if (data.lastUpdated) metaParts.push('עדכון בגיליון: ' + data.lastUpdated);
+      metaParts.push('נטען: ' + data.fetchedAt);
+      document.getElementById('resMeta').textContent = metaParts.join(' • ');
+
+      renderKpis(data.totals);
+      document.getElementById('nonFinalNotice').classList.toggle('hidden', !data.totals.hasNonFinal);
+      renderSummaryBars(data.categories);
+      renderCategories();
+    }
+
+    function renderKpis(t) {
+      const pct = t.stdTotal > 0 ? Math.round((t.actIncl / t.stdTotal) * 100) : 0;
+      const balClass = t.balance >= 0 ? 'kpi-green' : 'kpi-red';
+      const balLabel = t.balance >= 0 ? 'יתרת תקציב לזכות' : 'חריגה מהתקציב (לחיוב)';
+
+      document.getElementById('kpiGrid').innerHTML =
+        '<div class="kpi-card kpi-blue">' +
+          '<div class="kpi-label">סה״כ תקן (כולל מע״מ)</div>' +
+          '<div class="kpi-value">' + fmtMoneyHtml(t.stdTotal) + '</div>' +
+          '<div class="kpi-sub">לפי תקן דירה מאושר</div>' +
+        '</div>' +
+        '<div class="kpi-card kpi-actual">' +
+          '<div class="kpi-label">בפועל (כולל מע״מ)</div>' +
+          '<div class="kpi-value">' + fmtMoneyHtml(t.actIncl) + '</div>' +
+          '<div class="kpi-sub">ניצול ' + pct + '% • ' + fmtMoneyHtml(t.actExcl) + ' לפני מע״מ</div>' +
+        '</div>' +
+        '<div class="kpi-card kpi-balance ' + balClass + '">' +
+          '<div class="kpi-label">' + balLabel + '</div>' +
+          '<div class="kpi-value">' + fmtMoneyHtml(t.balance) + '</div>' +
+          '<div class="kpi-sub">' + (t.overrunCount > 0 ? (t.overrunCount + ' סעיפים בחריגה / תוספת') : 'ללא סעיפים בחריגה') + '</div>' +
+        '</div>';
+    }
+
+    function renderSummaryBars(cats) {
+      let html = '<h3>חלוקה לפי פרקים (כולל מע״מ)</h3>';
+      cats.forEach(c => {
+        const pct = c.stdTotal > 0 ? Math.min(100, Math.round((c.actIncl / c.stdTotal) * 100)) : (c.actIncl > 0 ? 100 : 0);
+        const color = c.balance < -0.5 ? '#b91c1c' : (c.actIncl > 0 ? '#1e40af' : '#475569');
+        const balHtml = '<span class="' + (c.balance < -0.5 ? 'neg' : 'pos') + '">יתרה: ' + fmtMoneyHtml(c.balance) + '</span>';
+
+        html +=
+          '<div class="bar-row">' +
+            '<div class="bar-head">' +
+              '<span><strong>' + esc(c.name) + '</strong>' + (c.hasNonFinal ? ' <span class="badge badge-amber">לא סופי</span>' : '') + '</span>' +
+              '<span class="bar-stats">בפועל ' + fmtMoneyHtml(c.actIncl) + ' מתוך ' + fmtMoneyHtml(c.stdTotal) + ' • ' + balHtml + '</span>' +
+            '</div>' +
+            '<div class="bar-track"><div class="bar-fill" style="width:' + pct + '%;background:' + color + '"></div></div>' +
+          '</div>';
+      });
+      document.getElementById('summaryCard').innerHTML = html;
+    }
+
+    function renderCategories() {
+      if (!currentData) return;
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      let html = '';
+
+      currentData.categories.forEach((cat, idx) => {
+        const visibleItems = cat.items.filter(item => {
+          if (filters.hideZero && item.isZeroRow) return false;
+          if (filters.onlyOverrun && item.balance >= -0.5) return false;
+          if (filters.onlyNonFinal && !item.isNonFinal) return false;
+          if (q && (item.name + ' ' + item.notes + ' ' + cat.name).toLowerCase().indexOf(q) === -1) return false;
+          return true;
+        });
+        if (visibleItems.length === 0) return;
+
+        const rowsHtml = visibleItems.map(it => {
+          const isOverrun = it.balance < -0.5;
+          const balCls = isOverrun ? 'neg' : (it.balance > 0.5 ? 'pos' : '');
+          const noteBadge = it.isNonFinal ? '<span class="badge badge-amber">' + esc(it.notes) + '</span>' : esc(it.notes);
+          return '<tr' + (isOverrun ? ' class="row-overrun"' : '') + '>' +
+            '<td><strong>' + esc(it.name) + '</strong>' + (it.invoiceNo ? '<div class="inv-sub">חשבון: ' + esc(it.invoiceNo) + '</div>' : '') + '</td>' +
+            '<td class="num">' + fmtQty(it.stdQty) + ' ' + esc(it.unit) + '</td>' +
+            '<td class="num">' + fmtMoneyHtml(it.unitIncl) + '</td>' +
+            '<td class="num">' + fmtMoneyHtml(it.stdTotal) + '</td>' +
+            '<td class="num">' + (it.actQty ? fmtQty(it.actQty) : '—') + '</td>' +
+            '<td class="num">' + (it.actIncl ? fmtMoneyHtml(it.actIncl) : '—') + '</td>' +
+            '<td class="num ' + balCls + '">' + fmtMoneyHtml(it.balance) + '</td>' +
+            '<td>' + noteBadge + '</td>' +
+          '</tr>';
+        }).join('');
+
+        const cardsHtml = visibleItems.map(it => {
+          const isOverrun = it.balance < -0.5;
+          const isAddition = (it.stdTotal === 0 && it.stdQty === 0 && it.actIncl > 0);
+          const cardCls = isOverrun ? 'm-card m-card-overrun' : (it.actIncl > 0 ? 'm-card m-card-active' : 'm-card');
+          const footCls = isOverrun ? 'm-footer is-neg' : (it.balance > 0.5 ? 'm-footer is-pos' : 'm-footer');
+
+          let badges = '';
+          if (it.isNonFinal) badges += '<span class="badge badge-amber">לא סופי</span>';
+          if (isAddition) badges += '<span class="badge badge-red">תוספת</span>';
+          else if (isOverrun) badges += '<span class="badge badge-red">חריגה</span>';
+
+          const stdSub = isAddition
+            ? 'ללא תקן (שדרוג / תוספת)'
+            : (fmtQty(it.stdQty) + ' ' + esc(it.unit) + (it.unitIncl ? (' × ' + fmtMoneyHtml(it.unitIncl)) : ''));
+          const actVal = it.actIncl ? fmtMoneyHtml(it.actIncl) : '<span class="pending-txt">טרם חויב</span>';
+          const actSub = it.actQty ? ('כמות בפועל: ' + fmtQty(it.actQty) + ' ' + esc(it.unit)) : (it.actIncl ? 'חויב בפועל' : '—');
+          const extraNote = (it.notes && it.notes.trim() !== 'לא סופי')
+            ? '<div class="m-note"><strong>הערה:</strong> ' + esc(it.notes) + '</div>' : '';
+
+          return '<div class="' + cardCls + '">' +
+            '<div class="m-card-top">' +
+              '<div class="m-card-title">' + esc(it.name) + '</div>' +
+              (badges ? '<div class="m-card-badges">' + badges + '</div>' : '') +
+            '</div>' +
+            (it.invoiceNo ? '<div class="m-card-inv">מס׳ חשבון: ' + esc(it.invoiceNo) + '</div>' : '') +
+            '<div class="m-grid">' +
+              '<div class="m-box"><div class="m-box-lbl">תקן מאושר</div><div class="m-box-val">' + fmtMoneyHtml(it.stdTotal) + '</div><div class="m-box-sub">' + stdSub + '</div></div>' +
+              '<div class="m-box"><div class="m-box-lbl">בוצע בפועל</div><div class="m-box-val">' + actVal + '</div><div class="m-box-sub">' + actSub + '</div></div>' +
+            '</div>' +
+            '<div class="' + footCls + '"><span>' + (isOverrun ? 'חריגה / תוספת לחיוב' : 'יתרת תקציב') + '</span><span>' + fmtMoneyHtml(it.balance) + '</span></div>' +
+            extraNote +
+          '</div>';
+        }).join('');
+
+        const pillCls = cat.balance < -0.5 ? 'cat-pill cat-pill-neg' : 'cat-pill cat-pill-pos';
+
+        html +=
+          '<div class="cat-card" id="cat_' + idx + '">' +
+            '<div class="cat-header" onclick="toggleCat(' + idx + ')">' +
+              '<div class="cat-title-wrap">' +
+                '<span class="cat-chevron">▾</span>' +
+                '<span class="cat-title">' + esc(cat.name) + '</span>' +
+                '<span class="cat-count">(' + visibleItems.length + ' סעיפים)</span>' +
+                (cat.hasNonFinal ? '<span class="badge badge-amber">לא סופי</span>' : '') +
+              '</div>' +
+              '<div class="cat-nums">' +
+                '<span>תקן: <strong>' + fmtMoneyHtml(cat.stdTotal) + '</strong></span>' +
+                '<span>בפועל: <strong>' + fmtMoneyHtml(cat.actIncl) + '</strong></span>' +
+                '<span class="' + pillCls + '">יתרה: ' + fmtMoneyHtml(cat.balance) + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="cat-body">' +
+              '<div class="table-wrap"><table><thead><tr>' +
+                '<th>סעיף</th><th>כמות תקן</th><th>מחיר יח׳ (כולל מע״מ)</th><th>סה״כ תקן</th>' +
+                '<th>כמות בפועל</th><th>עלות בפועל (כולל מע״מ)</th><th>יתרת תקציב</th><th>הערות</th>' +
+              '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
+              '<div class="mobile-cards">' + cardsHtml + '</div>' +
+            '</div>' +
+          '</div>';
+      });
+
+      document.getElementById('categoriesContainer').innerHTML =
+        html || '<div class="state-box">אין סעיפים התואמים לסינון שבחרת.</div>';
+    }
+
+    function toggleCat(idx) {
+      const el = document.getElementById('cat_' + idx);
+      if (el) el.classList.toggle('collapsed');
+    }
+
+    function toggleFilter(key) {
+      filters[key] = !filters[key];
+      document.getElementById('btnHideZero').classList.toggle('active', filters.hideZero);
+      document.getElementById('btnOverrun').classList.toggle('active', filters.onlyOverrun);
+      document.getElementById('btnNonFinal').classList.toggle('active', filters.onlyNonFinal);
+      renderCategories();
+    }
+
+    function copyResidentLink() {
+      if (!currentShareUrl) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(currentShareUrl)
+          .then(() => alert('הקישור לדייר הועתק! ניתן להדביק ולשלוח בוואטסאפ.'))
+          .catch(() => prompt('העתק את הקישור לדייר:', currentShareUrl));
+      } else {
+        prompt('העתק את הקישור לדייר:', currentShareUrl);
+      }
+    }
+
+    function sendWhatsApp() {
+      if (!currentShareUrl || !currentData) return;
+      const msg = 'שלום ' + currentData.residentName + ',\nמצורף קישור מעודכן לצפייה בתקן הדירה ומצב התקציב שלך אונליין:\n' + currentShareUrl;
+      window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
+    }
+
+    function setStatus(msg, isError) {
+      const box = document.getElementById('statusBox');
+      box.classList.remove('hidden');
+      box.textContent = msg;
+      box.className = 'state-box' + (isError ? ' error-box' : '');
+    }
+
+    function fmtMoneyHtml(n) {
+      const val = Math.round(Number(n) || 0);
+      return '<span class="money">' + (val < 0 ? '-₪ ' : '₪ ') + Math.abs(val).toLocaleString('he-IL') + '</span>';
+    }
+
+    function fmtQty(n) {
+      const val = Number(n) || 0;
+      return Number.isInteger(val) ? String(val) : val.toFixed(1);
+    }
+
+    function esc(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+  </script>
+</body>
+</html>

@@ -344,7 +344,7 @@
     <div id="adminBar" class="admin-bar hidden">
       <h2>ממשק מנהל פרויקט — טעינת גיליון תקן דירה</h2>
       <div class="admin-row">
-        <input id="sheetUrlInput" type="url" placeholder="https://script.google.com/macros/s/AKfycbykjg775fGQ0Hgw99UGkMhGRsVYtuvtAcPYwiiwcd1518LSYA6hlsL_aRVAVYz3KEo3/exec">
+        <input id="sheetUrlInput" type="url" placeholder="הדבק כאן קישור של Google Sheets (מכל חשבון ששותף איתך)...">
         <select id="tabSelect" class="hidden" onchange="onTabChange()"></select>
         <button class="btn btn-primary" onclick="loadFromAdmin()">טען שיקוף אונליין</button>
       </div>
@@ -393,8 +393,7 @@
     // =========================================================================
     // שורה יחידה לעדכון: החלף את הטקסט שבין הגרשיים בכתובת ה-/exec משלב 1
     // =========================================================================
-    const API_URL = 'הדבק_כאן_את_כתובת_ה_exec_שלך';
-
+const API_URL = 'https://script.google.com/macros/s/AKfycbykjg775fGQ0Hgw99UGkMhGRsVYtuvtAcPYwiiwcd1518LSYA6hlsL_aRVAVYz3KEo3/exec';
     const params = new URLSearchParams(window.location.search);
     const RESIDENT_TOKEN = (params.get('r') || '').trim();
     let currentData = null;
